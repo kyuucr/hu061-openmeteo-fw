@@ -4,16 +4,30 @@
 
 #include <ArduinoJson.h>
 #include <ESP8266HTTPClient.h>
-#include <WiFiClientSecureBearSSL.h>
 
-// Both endpoints are HTTPS. Like the stock firmware we don't validate the certificate
-// (the ESP8266 has no CA store); weather data isn't sensitive and nothing secret is sent.
+#include "pages_config.h"  // WITH_HTTPS
+
+#if WITH_HTTPS
+#include <WiFiClientSecureBearSSL.h>
+#define OPEN_METEO_SCHEME "https://"
+#else
+#define OPEN_METEO_SCHEME "http://"
+#endif
+
+// HTTPS by default. Like the stock firmware we don't validate the certificate (the ESP8266
+// has no CA store), so HTTPS only hides the location from eavesdroppers; weather data isn't
+// sensitive and nothing secret is sent. WITH_HTTPS=0 uses plain HTTP, which Open-Meteo
+// also serves: about 70 KB less flash and ~20 KB more free heap during a fetch.
 static bool httpsGetJson(const String &url, JsonDocument &doc, const JsonDocument &filter,
                          String &error) {
+#if WITH_HTTPS
   BearSSL::WiFiClientSecure client;
   client.setInsecure();
   // Default TLS buffers (16 KB receive): shrinking them only works with servers that
   // support max-fragment-length negotiation, which we can't count on.
+#else
+  WiFiClient client;
+#endif
   HTTPClient http;
   http.useHTTP10(true);  // no chunked encoding -> we can parse straight from the stream
   http.setTimeout(10000);
@@ -72,7 +86,7 @@ GeoResult geocode(const String &query) {
     return r;
   }
 
-  String url = "https://geocoding-api.open-meteo.com/v1/search?count=10&language=en&format=json&name=" +
+  String url = OPEN_METEO_SCHEME "geocoding-api.open-meteo.com/v1/search?count=10&language=en&format=json&name=" +
                urlEncode(name);
   JsonDocument filter;
   JsonObject f = filter["results"].add<JsonObject>();
@@ -113,7 +127,7 @@ GeoResult geocode(const String &query) {
 }
 
 bool fetchWeather(float lat, float lon, bool fahrenheit, Weather &out, String &error) {
-  String url = "https://api.open-meteo.com/v1/forecast?latitude=" + String(lat, 4) +
+  String url = OPEN_METEO_SCHEME "api.open-meteo.com/v1/forecast?latitude=" + String(lat, 4) +
                "&longitude=" + String(lon, 4) +
                "&current=temperature_2m,apparent_temperature,relative_humidity_2m,"
                "weather_code,wind_speed_10m,is_day,surface_pressure"

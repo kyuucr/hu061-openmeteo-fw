@@ -1,4 +1,4 @@
-// Which pages are built into the firmware. Set a page to 0 to leave it out completely
+// Build options. Which pages are built into the firmware. Set a page to 0 to leave it out completely
 // (it then uses no flash). Pages that are built in can still be switched on/off and
 // reordered on the settings web page.
 //
@@ -42,4 +42,9 @@
 
 #ifndef WITH_PAGE_PUSH
 #define WITH_PAGE_PUSH 1      // /api/push + the `claude` page + 2 pages for other pushed data
+#endif
+
+// ---- Network
+#ifndef WITH_HTTPS
+#define WITH_HTTPS 1          // 0 = plain HTTP to Open-Meteo: ~70 KB less flash, ~20 KB more free heap
 #endif
