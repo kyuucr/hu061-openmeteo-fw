@@ -23,6 +23,9 @@ extern const Page PAGE_INDOOR;
 #if WITH_PAGE_PRESSURE
 extern const Page PAGE_PRESSURE;
 #endif
+#if WITH_PAGE_PUSH
+extern const Page PAGE_CLAUDE, PAGE_PUSH1, PAGE_PUSH2;
+#endif
 
 // Default order of the pages on screen.
 static const Page *const ALL_PAGES[] = {
@@ -43,6 +46,11 @@ static const Page *const ALL_PAGES[] = {
 #endif
 #if WITH_PAGE_PRESSURE
     &PAGE_PRESSURE,
+#endif
+#if WITH_PAGE_PUSH
+    &PAGE_CLAUDE,
+    &PAGE_PUSH1,
+    &PAGE_PUSH2,
 #endif
 };
 

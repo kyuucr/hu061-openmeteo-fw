@@ -8,6 +8,7 @@
 #include "gz_peek.h"
 #include "pages.h"
 #include "pressure.h"
+#include "push.h"
 #include "sensors.h"
 
 static ESP8266WebServer server(80);
@@ -477,6 +478,10 @@ void setupWeb() {
     ESP.restart();
   });
   server.onNotFound([] { server.send(404, "text/plain", "Not found"); });
+#if WITH_PAGE_PUSH
+  pushBegin();
+  pushSetupWeb(server, authorised);
+#endif
   server.on("/update", HTTP_GET, handleUpdatePage);
   server.on("/update", HTTP_POST, handleUpdateDone, handleUpdateUpload);
   server.collectHeaders("Content-Length");  // to estimate the size of a rejected upload

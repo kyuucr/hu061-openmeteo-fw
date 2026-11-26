@@ -39,3 +39,7 @@
 #ifndef WITH_PAGE_INDOOR
 #define WITH_PAGE_INDOOR WITH_SENSORS  // indoor temperature + humidity; needs a sensor driver
 #endif
+
+#ifndef WITH_PAGE_PUSH
+#define WITH_PAGE_PUSH 1      // /api/push + the `claude` page + 2 pages for other pushed data
+#endif
