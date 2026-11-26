@@ -25,10 +25,11 @@ struct Settings {
     uint8_t seconds;     // time on screen; 0 = use pageSeconds
   } pages[MAX_PAGE_SLOTS];
   uint8_t pageSeconds;   // time on screen for every page, 0 = default (5 s)
+  int8_t tempOffset;     // indoor sensor correction in 0.1 °C (-100..100), added to readings
   // Spare bytes, all 0 in a new or migrated block. New settings take their space from
   // the start of it (keep sizeof(Settings) the same and make 0 mean "default"), so adding
   // a setting doesn't need another version bump and migration.
-  uint8_t reserved[47];
+  uint8_t reserved[46];
   // Taken from the end of the spare bytes, so the settings above keep their offsets.
   char label[16];        // name on the bottom bar instead of the place ("" = the place)
 };

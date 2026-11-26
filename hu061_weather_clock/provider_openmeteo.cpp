@@ -3,6 +3,7 @@
 #include "app.h"
 #include "config.h"
 #include "pages.h"
+#include "pressure.h"
 
 Weather weather;
 String lastError;
@@ -29,6 +30,7 @@ static void updateWeather(bool showProgress) {
     Serial.printf("weather: %d, code %d, %s (offset %ld)\n", weather.temp, weather.code,
                   weather.timezone.c_str(), weather.utcOffset);
     applyLocationTimezone();
+    pressureOnWeather();
   }
   if (showProgress) drawProgress(100, ok ? "Done" : "Update failed");
 }

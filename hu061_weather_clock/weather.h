@@ -17,6 +17,12 @@ struct Weather {
   long utcOffset = 0;     // seconds east of UTC at the location, incl. daylight saving
   String timezone;        // IANA name, e.g. "Asia/Jakarta"
   DayForecast days[3];
+  // Station-level ("surface") pressure: now, and hourly for the last 12 h (oldest first).
+  float pressure = 0;           // hPa, 0 = not in the reply
+  uint32_t pressureAt = 0;      // Unix time of `pressure` (the model's 15-minute step)
+  uint8_t hourlyCount = 0;
+  float hourlyPressure[13];
+  uint32_t hourlyAt[13];        // Unix times
   unsigned long fetchedAt = 0;  // millis()
 };
 

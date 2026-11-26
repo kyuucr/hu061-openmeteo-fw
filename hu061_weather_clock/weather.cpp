@@ -1,5 +1,7 @@
 #include "weather.h"
 
+#include "pressure_history.h"  // isoLocalToUnix
+
 #include <ArduinoJson.h>
 #include <ESP8266HTTPClient.h>
 #include <WiFiClientSecureBearSSL.h>
@@ -114,8 +116,9 @@ bool fetchWeather(float lat, float lon, bool fahrenheit, Weather &out, String &e
   String url = "https://api.open-meteo.com/v1/forecast?latitude=" + String(lat, 4) +
                "&longitude=" + String(lon, 4) +
                "&current=temperature_2m,apparent_temperature,relative_humidity_2m,"
-               "weather_code,wind_speed_10m,is_day"
+               "weather_code,wind_speed_10m,is_day,surface_pressure"
                "&daily=weather_code,temperature_2m_max,temperature_2m_min"
+               "&hourly=surface_pressure&past_hours=12&forecast_hours=1"  // pressure chart fallback
                "&timezone=auto&forecast_days=3";
   if (fahrenheit) url += "&temperature_unit=fahrenheit&wind_speed_unit=mph";
 
@@ -124,6 +127,7 @@ bool fetchWeather(float lat, float lon, bool fahrenheit, Weather &out, String &e
   filter["timezone"] = true;
   filter["current"] = true;
   filter["daily"] = true;
+  filter["hourly"] = true;
   JsonDocument doc;
   if (!httpsGetJson(url, doc, filter, error)) return false;
 
@@ -149,6 +153,17 @@ bool fetchWeather(float lat, float lon, bool fahrenheit, Weather &out, String &e
     w.days[i].code = daily["weather_code"][i] | -1;
     w.days[i].tMax = lroundf(daily["temperature_2m_max"][i] | 0.0f);
     w.days[i].tMin = lroundf(daily["temperature_2m_min"][i] | 0.0f);
+  }
+  w.pressure = cur["surface_pressure"] | 0.0f;
+  w.pressureAt = isoLocalToUnix(cur["time"] | "", w.utcOffset);
+  JsonArray hp = doc["hourly"]["surface_pressure"], ht = doc["hourly"]["time"];
+  for (size_t i = 0; i < hp.size() && i < ht.size() && w.hourlyCount < 13; i++) {
+    uint32_t t = isoLocalToUnix(ht[i] | "", w.utcOffset);
+    float p = hp[i] | 0.0f;
+    if (t && p > 0) {
+      w.hourlyAt[w.hourlyCount] = t;
+      w.hourlyPressure[w.hourlyCount++] = p;
+    }
   }
   w.fetchedAt = millis();
   out = w;

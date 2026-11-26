@@ -7,6 +7,8 @@
 #include "config.h"
 #include "gz_peek.h"
 #include "pages.h"
+#include "pressure.h"
+#include "sensors.h"
 
 static ESP8266WebServer server(80);
 static String flashMsg;  // one-shot message shown at the top of the page
@@ -234,6 +236,24 @@ static void handleRoot() {
                          (labs(weather.utcOffset) % 3600 ? ":" + String(labs(weather.utcOffset) % 3600 / 60) : "") + ")");
   }
   if (lastError.length()) row("Last error", lastError);
+#if WITH_SENSORS
+  row("Indoor sensors", sensorsFound());
+  if (indoor.hasT) {
+    String v = String(cfg.fahrenheit ? indoor.tempC * 1.8f + 32 : indoor.tempC, 1) + (cfg.fahrenheit ? " °F" : " °C");
+    if (indoor.hasRH) v += ", " + String(indoor.rh, 0) + " %";
+    row("Indoor", v);
+  }
+  if (indoor.hasP) row("Sensor pressure", String(indoor.hPa, 1) + " hPa (station)");
+#endif
+#if WITH_PAGE_PRESSURE
+  {
+    float p, off;
+    bool fromSensor = false;
+    if (pressureHistory.latest(p, nullptr, &fromSensor))
+      row("Pressure chart", String(fromSensor ? "sensor" : "Open-Meteo") + ", now " + String(p, 1) + " hPa");
+    if (pressureOffset(off)) row("Sensor - model", String(off, 1) + " hPa");
+  }
+#endif
   time_t now = time(nullptr);
   char tbuf[32];
   strftime(tbuf, sizeof(tbuf), "%Y-%m-%d %H:%M", localtime(&now));
@@ -272,6 +292,13 @@ static void handleRoot() {
   h += F(">°F, mph</option></select><label>Update every (minutes)</label>"
          "<input name=refresh type=number min=10 max=180 value=");
   h += String(cfg.refreshMin);
+#if WITH_SENSORS
+  h += F("></fieldset><fieldset><legend>Indoor sensor</legend><label>Temperature correction (°C)</label>"
+         "<input name=toff type=number step=0.1 min=-10 max=10 value=");
+  h += String(cfg.tempOffset / 10.0f, 1);
+  h += F("><small>Added to the sensor's reading, e.g. <b>-1.5</b> if it reads warm from the clock's own "
+         "heat. Humidity is corrected to match.</small>");
+#endif
   h += F("></fieldset><fieldset><legend>Security</legend><label>Settings password</label>"
          "<input name=pw type=password maxlength=23 placeholder='");
   h += cfg.password[0] ? F("(unchanged)") : F("(none)");
@@ -368,6 +395,9 @@ static void handleSave() {
   cfg.fahrenheit = server.arg("units") == "f";
   int r = server.arg("refresh").toInt();
   cfg.refreshMin = constrain(r ? r : 30, 10, 180);
+#if WITH_SENSORS
+  if (server.hasArg("toff")) cfg.tempOffset = (int8_t)constrain(lroundf(server.arg("toff").toFloat() * 10), -100, 100);
+#endif
   String pw = server.arg("pw");
   if (pw == "-") cfg.password[0] = 0;
   else if (pw.length()) strlcpy(cfg.password, pw.c_str(), sizeof(cfg.password));

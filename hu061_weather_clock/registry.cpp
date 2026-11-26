@@ -17,6 +17,12 @@ extern const Page PAGE_WEATHER;
 #if WITH_PAGE_FORECAST
 extern const Page PAGE_FORECAST;
 #endif
+#if WITH_PAGE_INDOOR
+extern const Page PAGE_INDOOR;
+#endif
+#if WITH_PAGE_PRESSURE
+extern const Page PAGE_PRESSURE;
+#endif
 
 // Default order of the pages on screen.
 static const Page *const ALL_PAGES[] = {
@@ -32,12 +38,24 @@ static const Page *const ALL_PAGES[] = {
 #if WITH_PAGE_FORECAST
     &PAGE_FORECAST,
 #endif
+#if WITH_PAGE_INDOOR
+    &PAGE_INDOOR,
+#endif
+#if WITH_PAGE_PRESSURE
+    &PAGE_PRESSURE,
+#endif
 };
 
 extern const Provider PROVIDER_OPENMETEO;  // always built: it also sets the time zone
+#if WITH_SENSORS
+extern const Provider PROVIDER_SENSORS;
+#endif
 
 static const Provider *const ALL_PROVIDERS[] = {
     &PROVIDER_OPENMETEO,
+#if WITH_SENSORS
+    &PROVIDER_SENSORS,
+#endif
 };
 
 static const uint8_t NUM_PAGES = sizeof(ALL_PAGES) / sizeof(ALL_PAGES[0]);

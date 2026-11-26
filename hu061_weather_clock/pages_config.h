@@ -20,3 +20,22 @@
 #ifndef WITH_PAGE_FORECAST
 #define WITH_PAGE_FORECAST 1  // 3-day forecast (Open-Meteo), off by default
 #endif
+
+#ifndef WITH_PAGE_PRESSURE
+#define WITH_PAGE_PRESSURE 1  // 12 h pressure chart: sensor if fitted, else Open-Meteo
+#endif
+
+// ---- Indoor sensors (I2C, on the OLED's SDA/SCL). Each driver costs flash only if built.
+#ifndef WITH_SENSOR_AHT20
+#define WITH_SENSOR_AHT20 1   // AHT20 (0x38): temperature + humidity
+#endif
+
+#ifndef WITH_SENSOR_BMX280
+#define WITH_SENSOR_BMX280 1  // BMP280 / BME280 (0x76 / 0x77): pressure (+ humidity on a BME280)
+#endif
+
+#define WITH_SENSORS (WITH_SENSOR_AHT20 || WITH_SENSOR_BMX280)
+
+#ifndef WITH_PAGE_INDOOR
+#define WITH_PAGE_INDOOR WITH_SENSORS  // indoor temperature + humidity; needs a sensor driver
+#endif
