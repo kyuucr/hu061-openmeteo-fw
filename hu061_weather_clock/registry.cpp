@@ -8,6 +8,9 @@
 #if WITH_PAGE_CLOCK
 extern const Page PAGE_CLOCK;
 #endif
+#if WITH_PAGE_WEATHER_COMPACT
+extern const Page PAGE_WEATHER_COMPACT;
+#endif
 #if WITH_PAGE_WEATHER
 extern const Page PAGE_WEATHER;
 #endif
@@ -19,6 +22,9 @@ extern const Page PAGE_FORECAST;
 static const Page *const ALL_PAGES[] = {
 #if WITH_PAGE_CLOCK
     &PAGE_CLOCK,
+#endif
+#if WITH_PAGE_WEATHER_COMPACT
+    &PAGE_WEATHER_COMPACT,
 #endif
 #if WITH_PAGE_WEATHER
     &PAGE_WEATHER,
@@ -48,7 +54,9 @@ uint16_t pageIdHash(const char *id) {
   return r ? r : 1;
 }
 
-uint8_t pageOrder(const Page *out[], bool on[]) {
+uint8_t pageSecondsGlobal() { return cfg.pageSeconds ? cfg.pageSeconds : 5; }
+
+uint8_t pageOrder(PageEntry out[]) {
   bool used[NUM_PAGES] = {};
   uint8_t n = 0;
   // Saved order first. Slots for pages that aren't in this firmware are skipped.
@@ -56,37 +64,36 @@ uint8_t pageOrder(const Page *out[], bool on[]) {
     for (uint8_t i = 0; i < NUM_PAGES; i++) {
       if (!used[i] && pageIdHash(ALL_PAGES[i]->id) == cfg.pages[s].id) {
         used[i] = true;
-        out[n] = ALL_PAGES[i];
-        on[n++] = cfg.pages[s].on;
+        out[n++] = {ALL_PAGES[i], cfg.pages[s].on != 0, cfg.pages[s].seconds};
         break;
       }
     }
   }
   // Then pages the settings don't know yet (new firmware, or first start), in list order.
-  for (uint8_t i = 0; i < NUM_PAGES; i++) {
-    if (!used[i]) {
-      out[n] = ALL_PAGES[i];
-      on[n++] = ALL_PAGES[i]->defaultOn;
-    }
-  }
+  for (uint8_t i = 0; i < NUM_PAGES; i++)
+    if (!used[i]) out[n++] = {ALL_PAGES[i], ALL_PAGES[i]->defaultOn, 0};
   return n;
 }
 
 // ---------------------------------------------------------------- frame list
 static FrameCallback frames[MAX_PAGES];
 static const Page *framePage[MAX_PAGES];
+static uint8_t frameSeconds[MAX_PAGES];   // already resolved: never 0
 static uint8_t frameCount = 0;
 static uint32_t visibleKey = 0xFFFFFFFF;  // which pages are on screen, to notice changes
+static uint8_t timedFrame = 0xFF;         // frame whose time on screen is set in the UI
 
 static bool isAvailable(const Page *p) { return !p->available || p->available(); }
 
 // Bitmask over the effective order: page shown or not.
-static uint32_t computeVisible(const Page *order[], uint8_t n, const bool on[]) {
+static uint32_t computeVisible(const PageEntry e[], uint8_t n) {
   uint32_t key = 0;
   for (uint8_t i = 0; i < n; i++)
-    if (on[i] && isAvailable(order[i])) key |= 1UL << i;
+    if (e[i].on && isAvailable(e[i].page)) key |= 1UL << i;
   return key;
 }
+
+uint8_t pagesShown() { return frameCount; }
 
 const char *currentPageId() {
   if (!frameCount) return "";
@@ -94,25 +101,36 @@ const char *currentPageId() {
   return f < frameCount ? framePage[f]->id : "";
 }
 
+// OLEDDisplayUi has one time-per-frame for all frames, but reads it on every update, so
+// set it each time a new page has settled on screen.
+static void applyFrameTime() {
+  uint8_t f = ui.getUiState()->currentFrame;
+  if (f >= frameCount || f == timedFrame) return;
+  timedFrame = f;
+  ui.setTimePerFrame(frameSeconds[f] * 1000U);
+}
+
 void pagesRebuild() {
-  const Page *order[MAX_PAGES];
-  bool on[MAX_PAGES];
-  uint8_t n = pageOrder(order, on);
-  uint32_t key = computeVisible(order, n, on);
+  PageEntry e[MAX_PAGES];
+  uint8_t n = pageOrder(e);
+  uint32_t key = computeVisible(e, n);
+  uint8_t global = pageSecondsGlobal();
 
   String current = currentPageId();
   frameCount = 0;
   for (uint8_t i = 0; i < n; i++) {
     if (key & (1UL << i)) {
-      framePage[frameCount] = order[i];
-      frames[frameCount++] = order[i]->draw;
+      framePage[frameCount] = e[i].page;
+      frameSeconds[frameCount] = e[i].seconds ? e[i].seconds : global;
+      frames[frameCount++] = e[i].page->draw;
     }
   }
   if (!frameCount) {
     // Nothing to show (all off, or all waiting for data): fall back to the first page
     // in the order, even if it's switched off, so the screen isn't empty.
-    framePage[0] = order[0];
-    frames[0] = order[0]->draw;
+    framePage[0] = e[0].page;
+    frameSeconds[0] = global;
+    frames[0] = e[0].page->draw;
     frameCount = 1;
   }
   visibleKey = key;
@@ -126,6 +144,8 @@ void pagesRebuild() {
       break;
     }
   }
+  timedFrame = 0xFF;
+  applyFrameTime();
 }
 
 // ---------------------------------------------------------------- loop
@@ -144,6 +164,7 @@ void pagesLoop() {
   // Only fetch or redraw the list while a frame stands still, so the slide animation
   // doesn't stutter or jump.
   if (ui.getUiState()->frameState != FIXED) return;
+  applyFrameTime();
 
   // At most one provider per pass, so the web page and the button stay responsive.
   // Forced runs (button / web page) first, then whoever is due, taking turns.
@@ -170,8 +191,7 @@ void pagesLoop() {
   static unsigned long lastCheck = 0;
   if (millis() - lastCheck < 1000) return;
   lastCheck = millis();
-  const Page *order[MAX_PAGES];
-  bool on[MAX_PAGES];
-  uint8_t n = pageOrder(order, on);
-  if (computeVisible(order, n, on) != visibleKey) pagesRebuild();
+  PageEntry e[MAX_PAGES];
+  uint8_t n = pageOrder(e);
+  if (computeVisible(e, n) != visibleKey) pagesRebuild();
 }

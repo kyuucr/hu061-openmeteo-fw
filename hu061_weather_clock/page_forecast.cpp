@@ -20,5 +20,5 @@ static void draw(OLEDDisplay *d, OLEDDisplayUiState *, int16_t x, int16_t y) {
 
 static bool available() { return weather.valid; }
 
-extern const Page PAGE_FORECAST = {"forecast", "3-day forecast", draw, available, true};
+extern const Page PAGE_FORECAST = {"forecast", "3-day forecast", draw, available, false};
 #endif

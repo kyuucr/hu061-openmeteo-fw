@@ -32,6 +32,7 @@ void setupUi();
 String unitSuffix();             // "°C" / "°F"
 void drawMessage(const String &l1, const String &l2 = "", const String &l3 = "", const String &l4 = "");
 void drawProgress(int percent, const String &label);
+void drawWeatherMissing(OLEDDisplay *d, int16_t x, int16_t y);  // "Waiting for weather" / "No location"
 void showInfoScreen(unsigned long ms);  // IP / URL screen (long button press)
 bool infoScreenActive();
 void drawInfoScreen();

@@ -22,12 +22,15 @@ struct Settings {
   struct PageSlot {
     uint16_t id;
     uint8_t on;
-    uint8_t unused;
+    uint8_t seconds;     // time on screen; 0 = use pageSeconds
   } pages[MAX_PAGE_SLOTS];
+  uint8_t pageSeconds;   // time on screen for every page, 0 = default (5 s)
   // Spare bytes, all 0 in a new or migrated block. New settings take their space from
-  // here (keep sizeof(Settings) the same and make 0 mean "default"), so adding a setting
-  // doesn't need another version bump and migration.
-  uint8_t reserved[64];
+  // the start of it (keep sizeof(Settings) the same and make 0 mean "default"), so adding
+  // a setting doesn't need another version bump and migration.
+  uint8_t reserved[47];
+  // Taken from the end of the spare bytes, so the settings above keep their offsets.
+  char label[16];        // name on the bottom bar instead of the place ("" = the place)
 };
 
 extern Settings cfg;

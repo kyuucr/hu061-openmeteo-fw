@@ -45,7 +45,8 @@ static void testMigration() {
   bool ok = !strcmp(cfg.city, "Paris, FR") && !strcmp(cfg.place, "Paris") && cfg.lat == 48.85f &&
             cfg.lon == 2.35f && cfg.hasLocation && !strcmp(cfg.tz, "auto") &&
             !strcmp(cfg.activeTz, "<+0100>-1:00") && cfg.fahrenheit && cfg.clock12h &&
-            cfg.refreshMin == 45 && !strcmp(cfg.password, "pw") && cfg.pages[0].id == 0;
+            cfg.refreshMin == 45 && !strcmp(cfg.password, "pw") && cfg.pages[0].id == 0 &&
+            !cfg.label[0];
   uint8_t zero[sizeof cfg.reserved] = {};
   ok = ok && !memcmp(cfg.reserved, zero, sizeof zero);
   uint16_t stored; EEPROM.get(4, stored);

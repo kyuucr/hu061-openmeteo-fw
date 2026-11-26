@@ -9,10 +9,14 @@
 #define WITH_PAGE_CLOCK 1     // date + time
 #endif
 
+#ifndef WITH_PAGE_WEATHER_COMPACT
+#define WITH_PAGE_WEATHER_COMPACT 1  // current weather (big) + tomorrow (Open-Meteo)
+#endif
+
 #ifndef WITH_PAGE_WEATHER
-#define WITH_PAGE_WEATHER 1   // current weather (Open-Meteo)
+#define WITH_PAGE_WEATHER 1   // current weather, v1.0.0 layout (Open-Meteo), off by default
 #endif
 
 #ifndef WITH_PAGE_FORECAST
-#define WITH_PAGE_FORECAST 1  // 3-day forecast (Open-Meteo)
+#define WITH_PAGE_FORECAST 1  // 3-day forecast (Open-Meteo), off by default
 #endif

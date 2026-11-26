@@ -37,8 +37,15 @@ void pagesLoop();              // run due providers, update the frame list when 
 void pagesRebuild();           // rebuild the frame list now (e.g. after the settings changed)
 void requestRefresh();         // run every provider at the next chance (button / web page)
 const char *currentPageId();   // id of the page on screen ("" if none)
+uint8_t pagesShown();          // pages in the cycle now (for the page dots)
 
-// Built-in pages in their effective order (saved order first, then new pages).
-// Used by the settings page.
-uint8_t pageOrder(const Page *out[], bool on[]);
+// Built-in pages in their effective order (saved order first, then new pages), with
+// their on/off state and time on screen (seconds, 0 = global). Used by the settings page.
+struct PageEntry {
+  const Page *page;
+  bool on;
+  uint8_t seconds;
+};
+uint8_t pageOrder(PageEntry out[]);
 uint16_t pageIdHash(const char *id);
+uint8_t pageSecondsGlobal();          // cfg.pageSeconds, or the default (5)

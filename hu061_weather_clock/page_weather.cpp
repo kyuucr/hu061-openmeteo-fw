@@ -1,4 +1,5 @@
-// Page: current weather (Open-Meteo provider).
+// Page: current weather, the v1.0.0 layout (Open-Meteo provider). Off by default since
+// weather_compact replaced it; switch it on in the settings page's Pages section.
 #include "pages.h"
 #if WITH_PAGE_WEATHER
 #include "app.h"
@@ -6,11 +7,7 @@
 
 static void draw(OLEDDisplay *d, OLEDDisplayUiState *, int16_t x, int16_t y) {
   if (!weather.valid) {
-    d->setFont(FONT_10);
-    d->setTextAlignment(TEXT_ALIGN_CENTER);
-    d->drawString(64 + x, 10 + y, cfg.hasLocation ? "Waiting for weather..." : "No location set.");
-    d->drawString(64 + x, 24 + y, cfg.hasLocation ? "" : "Long-press the button");
-    d->drawString(64 + x, 36 + y, cfg.hasLocation ? "" : "for the settings page");
+    drawWeatherMissing(d, x, y);
     return;
   }
   d->setFont(ICONS_36);
@@ -29,5 +26,5 @@ static void draw(OLEDDisplay *d, OLEDDisplayUiState *, int16_t x, int16_t y) {
 }
 
 // Always available: without data it tells the user what's missing.
-extern const Page PAGE_WEATHER = {"weather", "Current weather", draw, nullptr, true};
+extern const Page PAGE_WEATHER = {"weather", "Weather: now (v1 layout)", draw, nullptr, false};
 #endif

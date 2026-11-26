@@ -52,6 +52,8 @@ border:1px solid #8886;border-radius:6px;font-size:1em}small{color:#888}.row{dis
 .row>*{flex:1}button{padding:.7em 1em;border:0;border-radius:6px;background:#1f6feb;color:#fff;font-size:1em;
 margin:.3em 0}button.s{background:#666}.msg{padding:.7em;border-radius:6px;background:#2a7a2a33}
 .err{background:#c0303033}table{width:100%;border-collapse:collapse}td{padding:.2em 0}td:last-child{text-align:right}
+.pg td{vertical-align:middle}.pg input[type=checkbox]{width:auto}.pg input[type=number]{width:4em;padding:.3em}
+.pg button{padding:.2em .6em;margin:0 0 0 .2em;background:#666}
 </style></head><body><h1>Weather clock</h1>)";
 
 // ---------------------------------------------------------------- firmware update
@@ -210,7 +212,7 @@ static void handleUpdateDone() {
 static void handleRoot() {
   if (!authorised()) return;
   String h;
-  h.reserve(4200);
+  h.reserve(5600);  // ~4.2 KB + the Pages table
   h += FPSTR(PAGE_HEAD);
   if (flashMsg.length()) {
     h += "<p class='msg";
@@ -222,7 +224,8 @@ static void handleRoot() {
   // Status
   h += F("<fieldset><legend>Status</legend><table>");
   auto row = [&](const String &k, const String &v) { h += "<tr><td>" + k + "</td><td>" + esc(v) + "</td></tr>"; };
-  row("Location", cfg.hasLocation ? String(cfg.place) + " (" + String(cfg.lat, 3) + ", " + String(cfg.lon, 3) + ")" : "not set");
+  row("Location", cfg.hasLocation ? String(cfg.place) + " (" + String(cfg.lat, 3) + ", " + String(cfg.lon, 3) + ")" +
+                      (cfg.label[0] ? ", shown as " + String(cfg.label) : String()) : "not set");
   if (weather.valid) {
     row("Now", String(weather.temp) + (cfg.fahrenheit ? " °F, " : " °C, ") + wmoText(weather.code));
     row("Updated", String((millis() - weather.fetchedAt) / 60000) + " min ago");
@@ -247,7 +250,10 @@ static void handleRoot() {
   h += F("'><small>Add a country or region after a comma if the wrong place is found.</small>"
          "<label>or coordinates</label><div class=row><input name=lat placeholder='latitude'"
          " inputmode=decimal><input name=lon placeholder='longitude' inputmode=decimal></div>"
-         "<small>Leave empty to use the city name.</small></fieldset>");
+         "<small>Leave empty to use the city name.</small>"
+         "<label>Name on the clock</label><input name=label maxlength=15 placeholder='e.g. Home' value='");
+  h += esc(cfg.label);
+  h += F("'><small>Optional: shown at the bottom right instead of the place name.</small></fieldset>");
 
   h += F("<fieldset><legend>Time</legend><label>Time zone</label><input name=tz maxlength=47 value='");
   h += esc(cfg.tz);
@@ -272,6 +278,30 @@ static void handleRoot() {
   h += F("'><small>Protects this page and firmware updates (user name: admin). "
          "Type a single <b>-</b> to remove it.</small></fieldset><button>Save</button></form>");
 
+  // Pages: on/off, order (up/down buttons submit the form), time on screen.
+  // The first submit button is what Enter in a text box presses: make it a plain save,
+  // not the first row's "move down".
+  h += F("<form method=post action=/pages><button style='position:absolute;left:-9999px' tabindex=-1 "
+         "aria-hidden=true>Save</button><fieldset class=pg><legend>Pages</legend><table>");
+  PageEntry pe[MAX_PAGES];
+  uint8_t np = pageOrder(pe);
+  for (uint8_t i = 0; i < np; i++) {
+    String n = String(i);
+    h += "<tr><td><input type=hidden name=p" + n + " value=" + pe[i].page->id + "><label style='display:inline;"
+         "font-weight:normal'><input type=checkbox name=on" + n + (pe[i].on ? " checked" : "") + "> " +
+         esc(pe[i].page->title) + "</label>";
+    if (pe[i].page->available && !pe[i].page->available()) h += F(" <small>(no data yet)</small>");
+    h += "</td><td><input type=number name=s" + n + " min=0 max=60 placeholder=auto value='" +
+         (pe[i].seconds ? String(pe[i].seconds) : String("")) + "'>";
+    h += i ? "<button name=mv value=u" + n + " title='Move up'>&#9650;</button>" : String("");
+    h += i + 1 < np ? "<button name=mv value=d" + n + " title='Move down'>&#9660;</button>" : String("");
+    h += F("</td></tr>");
+  }
+  h += F("</table><label>Seconds per page</label><input name=secs type=number min=2 max=60 value=");
+  h += String(pageSecondsGlobal());
+  h += F("><small>The number box next to a page overrides this for that page (empty = use this value).</small>"
+         "<button>Save pages</button></fieldset></form>");
+
   h += F("<fieldset><legend>Device</legend>"
          "<form method=get action=/update><button class=s>Firmware update</button></form>"
          "<form method=post action=/restart><button class=s>Restart</button></form>"
@@ -288,6 +318,16 @@ static void handleSave() {
   // Location: explicit coordinates win, otherwise geocode the city if it changed
   String city = server.arg("city"), lat = server.arg("lat"), lon = server.arg("lon");
   city.trim(); lat.trim(); lon.trim();
+  if (server.hasArg("label")) {
+    String label = server.arg("label");
+    label.trim();
+    if (label.length() >= sizeof(cfg.label)) {  // cut at a character boundary (UTF-8)
+      int i = sizeof(cfg.label) - 1;
+      while (i > 0 && (label[i] & 0xC0) == 0x80) i--;
+      label.remove(i);
+    }
+    strlcpy(cfg.label, label.c_str(), sizeof(cfg.label));
+  }
   if (lat.length() && lon.length()) {
     float la = lat.toFloat(), lo = lon.toFloat();
     if (la < -90 || la > 90 || lo < -180 || lo > 180 || (la == 0 && lat[0] != '0') ) {
@@ -338,9 +378,55 @@ static void handleSave() {
   redirectHome(msg + "Saved.", err);
 }
 
+// Saves the Pages form: the posted order (with one move applied), on/off and seconds.
+static void handlePages() {
+  if (!authorised()) return;
+  PageEntry pe[MAX_PAGES];
+  uint8_t np = pageOrder(pe);  // only to know which pages exist
+  uint16_t ids[MAX_PAGES];
+  uint8_t on[MAX_PAGES], secs[MAX_PAGES], n = 0;
+  for (uint8_t i = 0; i < MAX_PAGES && n < np; i++) {
+    String id = server.arg("p" + String(i));
+    if (!id.length()) break;
+    bool known = false;
+    for (uint8_t k = 0; k < np && !known; k++) known = id == pe[k].page->id;
+    if (!known) continue;
+    ids[n] = pageIdHash(id.c_str());
+    on[n] = server.hasArg("on" + String(i));
+    int sec = server.arg("s" + String(i)).toInt();  // empty or 0 = use the global value
+    secs[n] = sec > 0 ? constrain(sec, 2, 60) : 0;
+    n++;
+  }
+  String mv = server.arg("mv");  // "u3" = move row 3 up, "d3" = down
+  if (mv.length() >= 2) {
+    int i = mv.substring(1).toInt(), j = mv[0] == 'u' ? i - 1 : i + 1;
+    if (i >= 0 && j >= 0 && i < n && j < n) {
+      std::swap(ids[i], ids[j]); std::swap(on[i], on[j]); std::swap(secs[i], secs[j]);
+    }
+  }
+  // Keep slots of pages that aren't in this firmware (built without them) after the
+  // known ones, so their settings come back if they are built in again.
+  Settings::PageSlot old[MAX_PAGE_SLOTS];
+  memcpy(old, cfg.pages, sizeof(old));
+  memset(cfg.pages, 0, sizeof(cfg.pages));
+  uint8_t s = 0;
+  for (; s < n; s++) cfg.pages[s] = {ids[s], on[s], secs[s]};
+  for (uint8_t k = 0; k < MAX_PAGE_SLOTS && old[k].id && s < MAX_PAGE_SLOTS; k++) {
+    bool posted = false;
+    for (uint8_t m = 0; m < n && !posted; m++) posted = ids[m] == old[k].id;
+    if (!posted) cfg.pages[s++] = old[k];
+  }
+  int g = server.arg("secs").toInt();
+  cfg.pageSeconds = g ? constrain(g, 2, 60) : 0;
+  saveSettings();
+  pagesRebuild();
+  redirectHome(mv.length() ? "Page moved." : "Pages saved.");
+}
+
 void setupWeb() {
   server.on("/", HTTP_GET, handleRoot);
   server.on("/save", HTTP_POST, handleSave);
+  server.on("/pages", HTTP_POST, handlePages);
   server.on("/refresh", HTTP_POST, [] {
     if (!authorised()) return;
     requestRefresh();

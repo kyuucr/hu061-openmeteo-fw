@@ -41,6 +41,19 @@ void drawProgress(int percent, const String &label) {
   display.display();
 }
 
+// Shared by the weather pages while there is no data yet.
+void drawWeatherMissing(OLEDDisplay *d, int16_t x, int16_t y) {
+  d->setFont(FONT_10);
+  d->setTextAlignment(TEXT_ALIGN_CENTER);
+  if (cfg.hasLocation) {
+    d->drawString(64 + x, 10 + y, "Waiting for weather...");
+  } else {
+    d->drawString(64 + x, 10 + y, "No location set.");
+    d->drawString(64 + x, 24 + y, "Long-press the button");
+    d->drawString(64 + x, 36 + y, "for the settings page");
+  }
+}
+
 void showInfoScreen(unsigned long ms) { infoUntil = millis() + ms; }
 bool infoScreenActive() { return infoUntil && (long)(millis() - infoUntil) < 0; }
 
@@ -70,10 +83,37 @@ static void drawOverlay(OLEDDisplay *d, OLEDDisplayUiState *) {
     }
     d->drawString(6, 54, buf);
   }
+
+  // Page dots (filled = current page), drawn here and not by OLEDDisplayUi, whose dots are
+  // 12 px apart and centred: with 5+ pages they ran into the time and the place name.
+  // Layout: time | dots | place, at least GAP px apart. The place (or the user's own name
+  // for it) is cut to the room left with the dots at their leftmost spot. Then the dots
+  // are centred on the screen if that fits, else centred between the time and the place.
+  // LEFT_END is the widest time ("12:34p"), so the dots don't move from page to page.
+  const int16_t LEFT_END = 39, GAP = 4, DOT_STEP = 5;
+  uint8_t n = pagesShown(), cur = ui.getUiState()->currentFrame;
+  int16_t dotsW = n > 1 ? DOT_STEP * (n - 1) + 3 : 0;
+  int16_t lo = LEFT_END + GAP;  // leftmost x of the dots
+
   d->setTextAlignment(TEXT_ALIGN_RIGHT);
-  String place = cfg.hasLocation ? String(cfg.place) : String("no location");
+  String place = cfg.label[0] ? String(cfg.label) : cfg.hasLocation ? String(cfg.place) : String("no location");
   if (lastError.length()) place = "! " + place;  // last update failed
-  while (place.length() > 3 && d->getStringWidth(place) > 66) place.remove(place.length() - 1);
+  while (place.length() && d->getStringWidth(place) > 128 - lo - dotsW - GAP) {
+    int16_t i = place.length() - 1;  // drop one character, all of its UTF-8 bytes
+    while (i > 0 && (place[i] & 0xC0) == 0x80) i--;
+    place.remove(i);
+  }
+
+  if (dotsW) {
+    int16_t hi = 128 - d->getStringWidth(place) - GAP - dotsW;  // rightmost x of the dots
+    int16_t x0 = (128 - dotsW) / 2;
+    if (x0 < lo || x0 > hi) x0 = (lo + hi) / 2;
+    for (uint8_t i = 0; i < n; i++) {
+      int16_t x = x0 + DOT_STEP * i;
+      if (i == cur) d->fillRect(x, 59, 3, 3);
+      else d->setPixel(x + 1, 60);
+    }
+  }
   d->drawString(128, 54, place);
   d->drawHorizontalLine(0, 52, 128);
 }
@@ -83,10 +123,7 @@ static OverlayCallback overlays[] = {drawOverlay};
 // The frame list itself is built by pagesBegin() / pagesRebuild() (registry.cpp).
 void setupUi() {
   ui.setTargetFPS(30);
-  ui.setActiveSymbol(activeSymbol);
-  ui.setInactiveSymbol(inactiveSymbol);
-  ui.setIndicatorPosition(BOTTOM);
-  ui.setIndicatorDirection(LEFT_RIGHT);
+  ui.disableAllIndicators();  // the overlay draws its own, smaller page dots
   ui.setFrameAnimation(SLIDE_LEFT);
   ui.setTimePerFrame(5000);
   ui.setOverlays(overlays, 1);
