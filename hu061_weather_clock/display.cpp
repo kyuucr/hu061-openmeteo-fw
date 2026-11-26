@@ -11,7 +11,14 @@
 SSD1306Wire display(0x3c, 0 /*SDA=GPIO0*/, 2 /*SCL=GPIO2*/);
 OLEDDisplayUi ui(&display);
 
-const uint8_t *const FONT_10 = ArialMT_Plain_10;
+// OLEDDisplay's constructor sets the library's own copy of ArialMT_Plain_10 as the
+// default font. Reuse that copy instead of linking a third one (saves 2.7 KB of flash).
+// Taking the member pointer through a derived class is the legal way to read a
+// protected member of an existing object.
+struct DefaultFont : SSD1306Wire {
+  static const uint8_t *of(OLEDDisplay &d) { return d.*(&DefaultFont::fontData); }
+};
+const uint8_t *const FONT_10 = DefaultFont::of(display);  // ArialMT_Plain_10
 const uint8_t *const FONT_16 = ArialMT_Plain_16;
 const uint8_t *const FONT_24 = ArialMT_Plain_24;
 const uint8_t *const ICONS_21 = Meteocons_Plain_21;

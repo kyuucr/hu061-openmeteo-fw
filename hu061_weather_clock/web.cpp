@@ -334,7 +334,7 @@ static void handleSave() {
       msg = "Coordinates out of range. "; err = true;
     } else {
       cfg.lat = la; cfg.lon = lo; cfg.hasLocation = true;
-      snprintf(cfg.place, sizeof(cfg.place), "%.2f,%.2f", la, lo);
+      strlcpy(cfg.place, (String(la, 2) + "," + String(lo, 2)).c_str(), sizeof(cfg.place));
       strlcpy(cfg.city, "", sizeof(cfg.city));
       msg = "Location set to coordinates. ";
     }
