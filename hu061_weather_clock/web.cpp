@@ -1,14 +1,13 @@
 // Settings page, served on the home network at http://<clock-ip>/ and http://weatherclock.local/
-#include <ESP8266HTTPUpdateServer.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266WiFi.h>
 #include <WiFiManager.h>
 
 #include "app.h"
 #include "config.h"
+#include "gz_peek.h"
 
 static ESP8266WebServer server(80);
-static ESP8266HTTPUpdateServer updater;
 static String flashMsg;  // one-shot message shown at the top of the page
 static bool flashIsError = false;
 
@@ -54,6 +53,159 @@ margin:.3em 0}button.s{background:#666}.msg{padding:.7em;border-radius:6px;backg
 .err{background:#c0303033}table{width:100%;border-collapse:collapse}td{padding:.2em 0}td:last-child{text-align:right}
 </style></head><body><h1>Weather clock</h1>)";
 
+// ---------------------------------------------------------------- firmware update
+// Our own /update page instead of ESP8266HTTPUpdateServer, to explain failures (sizes in
+// particular) and to check the file size in the browser before uploading.
+//
+// The update is written into the free flash after the running firmware; the boot loader
+// unpacks it on restart. The upload size isn't known in advance, so the whole free space
+// minus one 4 KB sector is reserved, as ESP8266HTTPUpdateServer does. A failed update
+// never touches the running firmware.
+static uint32_t updateLimit() { return (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000; }
+
+static String kb(uint32_t b) { return String(b) + " B (" + String(b / 1024.0f, 1) + " KB)"; }
+
+static String otaError;     // "" = no error so far
+static bool otaAuth = false;
+static uint32_t otaBytes = 0;
+static bool otaGz = false;   // the upload is gzip: the core doesn't check those, we do
+static uint8_t otaTail[4];   // last 4 bytes received: the gzip trailer once the upload ends
+
+static bool passwordOk() { return !cfg.password[0] || server.authenticate("admin", cfg.password); }
+
+static String updateError(uint32_t received) {
+  uint32_t limit = updateLimit();
+  switch (Update.getError()) {
+    case UPDATE_ERROR_SPACE: {
+      // Estimate the file size from the request (multipart adds a few hundred bytes).
+      uint32_t len = server.header("Content-Length").toInt();
+      String size = len > received ? "about " + kb(len > 300 ? len - 300 : len) : "over " + kb(received);
+      return "Not enough space: the file is " + size + ", this clock accepts up to " + kb(limit) +
+             " while a " + kb(ESP.getSketchSize()) + " firmware is installed. Upload the .bin.gz, "
+             "or build with fewer features (pages_config.h, e.g. WITH_HTTPS=0).";
+    }
+    case UPDATE_ERROR_MAGIC_BYTE:
+      return "Not a firmware image: upload the .bin or .bin.gz from the build.";
+    case UPDATE_ERROR_NEW_FLASH_CONFIG:
+      return "The firmware was built for a different flash size (this clock has 1 MB).";
+    default:
+      return "Update failed: " + Update.getErrorString();
+  }
+}
+
+static void handleUpdatePage() {
+  if (!authorised()) return;
+  uint32_t limit = updateLimit();
+  String h;
+  h.reserve(2000);
+  h += FPSTR(PAGE_HEAD);
+  h += F("<fieldset><legend>Firmware update</legend><p>Installed: v" FW_VERSION ", ");
+  h += kb(ESP.getSketchSize());
+  h += F(".<br>Upload the <b>.bin.gz</b> (or .bin) from the build. This clock accepts files up to <b>");
+  h += kb(limit);
+  h += F("</b>.</p><form method=post enctype=multipart/form-data onsubmit='return chk(this)'>"
+         "<input type=file name=firmware accept='.bin,.gz'><button>Update</button></form>"
+         "<p id=m class='msg err' hidden></p></fieldset><p><a href=/>Back</a></p><script>var L=");
+  h += String(limit);
+  h += F(";function k(b){return b+' B ('+(b/1024).toFixed(1)+' KB)'}"
+         "function chk(f){var s=f.firmware.files[0],m=document.getElementById('m');if(!s)return false;"
+         "if(s.size>L){m.hidden=false;m.textContent='Too big: the file is '+k(s.size)+', this clock accepts up to '"
+         "+k(L)+'. Nothing was uploaded.';return false}"
+         "f.querySelector('button').textContent='Uploading, please wait...';return true}</script></body></html>");
+  server.send(200, "text/html; charset=utf-8", h);
+}
+
+// Ends the update without installing it. Update.end() would install a file that happens to
+// fill the space exactly, so first force an error with a write that doesn't fit.
+static void otaRefuse(const String &why) {
+  otaError = why;
+  if (!Update.remaining()) {
+    uint8_t z = 0;
+    Update.write(&z, 1);
+  }
+  Update.end();
+}
+
+// The first chunk of a .gz upload: does it unpack to an ESP8266 image for this flash?
+// Without this, a .gz of anything else is written over the boot loader at the next start.
+static String gzProblem(const uint8_t *buf, size_t len) {
+  uint8_t h[4];
+  if (!gzPeek(buf, len, h, sizeof h)) return "This .gz file is damaged or isn't a gzip file.";
+  if (h[0] != 0xE9) return "This .gz file doesn't contain a firmware image: upload the .bin.gz from the build.";
+  if (ESP.magicFlashChipSize(h[3] >> 4) > ESP.getFlashChipRealSize())
+    return "The firmware was built for a different flash size (this clock has 1 MB).";
+  return "";
+}
+
+// The end of a .gz upload: the gzip trailer gives the unpacked size. A cut-off or damaged
+// file almost never ends in a plausible one.
+static String gzTailProblem() {
+  uint32_t raw = otaTail[0] | otaTail[1] << 8 | otaTail[2] << 16 | (uint32_t)otaTail[3] << 24;
+  if (raw < otaBytes || raw > ESP.getFreeSketchSpace() + ESP.getSketchSize())
+    return "This .gz file is incomplete or damaged (it claims to unpack to " + String(raw) +
+           " B). Download or build it again.";
+  return "";
+}
+
+static void handleUpdateUpload() {
+  HTTPUpload &up = server.upload();
+  if (up.status == UPLOAD_FILE_START) {
+    otaError = "";
+    otaBytes = 0;
+    otaGz = false;
+    otaAuth = passwordOk();  // the response (401) is sent by handleUpdateDone
+    if (!otaAuth) return;
+    Serial.printf("update: %s, room for %u B\n", up.filename.c_str(), updateLimit());
+    if (!Update.begin(updateLimit(), U_FLASH)) {
+      otaError = updateError(0);
+      Update.end();  // frees the updater's 4 KB buffer right away
+    }
+  } else if (!otaAuth || otaError.length()) {
+    // ignore the rest of a refused upload
+  } else if (up.status == UPLOAD_FILE_WRITE) {
+    if (!otaBytes) {
+      otaGz = up.currentSize >= 2 && up.buf[0] == 0x1f && up.buf[1] == 0x8b;
+      String why = otaGz ? gzProblem(up.buf, up.currentSize) : String();
+      if (why.length()) return otaRefuse(why);
+    }
+    otaBytes += up.currentSize;
+    for (size_t i = up.currentSize > 4 ? up.currentSize - 4 : 0; i < up.currentSize; i++) {
+      memmove(otaTail, otaTail + 1, 3);
+      otaTail[3] = up.buf[i];
+    }
+    if (Update.write(up.buf, up.currentSize) != up.currentSize) {
+      otaError = updateError(otaBytes);
+      Update.end();  // the rest of the upload is ignored; free the 4 KB buffer now
+    }
+  } else if (up.status == UPLOAD_FILE_END) {
+    String why = otaGz ? gzTailProblem() : String();
+    if (why.length()) otaRefuse(why);
+    else if (!Update.end(true)) otaError = updateError(otaBytes);
+  } else if (up.status == UPLOAD_FILE_ABORTED) {
+    Update.end();
+    otaError = "The upload was interrupted. Nothing was changed.";
+  }
+  esp_yield();
+}
+
+static void handleUpdateDone() {
+  if (!otaAuth) return server.requestAuthentication(BASIC_AUTH, "Weather clock", "Wrong password");
+  if (otaError.length()) {
+    Serial.println("update: " + otaError);
+    String h = FPSTR(PAGE_HEAD);
+    h += "<p class='msg err'>" + esc(otaError) + " The running firmware was not changed.</p>"
+         "<p><a href=/update>Try again</a> &middot; <a href=/>Back</a></p></body></html>";
+    server.send(400, "text/html; charset=utf-8", h);
+    return;
+  }
+  Serial.printf("update: OK, %u B, restarting\n", otaBytes);
+  server.client().setNoDelay(true);
+  server.send(200, "text/html", "<meta http-equiv=refresh content='15;url=/'>Update OK, restarting...");
+  delay(200);
+  server.client().stop();
+  ESP.restart();
+}
+
 static void handleRoot() {
   if (!authorised()) return;
   String h;
@@ -84,6 +236,7 @@ static void handleRoot() {
   row("Clock", timeSynced ? String(tbuf) : String("not synced yet"));
   row("Wi-Fi", WiFi.SSID() + " (" + String(WiFi.RSSI()) + " dBm)");
   row("Firmware", "v" FW_VERSION ", free RAM " + String(ESP.getFreeHeap()) + " B");
+  row("Update space", "up to " + kb(updateLimit()) + " (.bin.gz)");
   h += F("</table><form method=post action=/refresh><button>Update weather now</button></form></fieldset>");
 
   // Settings form
@@ -177,7 +330,6 @@ static void handleSave() {
   String pw = server.arg("pw");
   if (pw == "-") cfg.password[0] = 0;
   else if (pw.length()) strlcpy(cfg.password, pw.c_str(), sizeof(cfg.password));
-  if (pw.length()) msg += "Restart for the password change to apply to firmware updates too. ";
 
   saveSettings();
   applyLocationTimezone();
@@ -208,11 +360,9 @@ void setupWeb() {
     ESP.restart();
   });
   server.onNotFound([] { server.send(404, "text/plain", "Not found"); });
-  // Firmware upload page at /update (accepts .bin or .bin.gz). Credentials are only
-  // enforced when a password is set; they are read when the page is set up, so a
-  // password change takes effect after a restart.
-  if (cfg.password[0]) updater.setup(&server, "/update", "admin", cfg.password);
-  else updater.setup(&server, "/update");
+  server.on("/update", HTTP_GET, handleUpdatePage);
+  server.on("/update", HTTP_POST, handleUpdateDone, handleUpdateUpload);
+  server.collectHeaders("Content-Length");  // to estimate the size of a rejected upload
   server.begin();
 }
 

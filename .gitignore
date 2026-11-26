@@ -1,2 +1,4 @@
 .pio/
 test/host/test_tz
+__pycache__/
+test/host/test_gz_peek
