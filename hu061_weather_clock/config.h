@@ -2,6 +2,8 @@
 #pragma once
 #include <Arduino.h>
 
+static const int MAX_PAGE_SLOTS = 12;
+
 struct Settings {
   char city[48];        // what the user typed, e.g. "Jakarta" or "Paris, FR"
   char place[40];       // resolved display name, e.g. "Jakarta"
@@ -14,6 +16,18 @@ struct Settings {
   bool clock12h;
   uint16_t refreshMin;  // 10..180
   char password[24];    // optional HTTP password for the settings page ("" = none)
+
+  // ---- added in settings version 2 ----
+  // Page on/off + order, by page id hash (see pages.h). id 0 = end of the list.
+  struct PageSlot {
+    uint16_t id;
+    uint8_t on;
+    uint8_t unused;
+  } pages[MAX_PAGE_SLOTS];
+  // Spare bytes, all 0 in a new or migrated block. New settings take their space from
+  // here (keep sizeof(Settings) the same and make 0 mean "default"), so adding a setting
+  // doesn't need another version bump and migration.
+  uint8_t reserved[64];
 };
 
 extern Settings cfg;

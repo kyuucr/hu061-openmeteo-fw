@@ -1,6 +1,7 @@
 #include "config.h"
 
 #include <EEPROM.h>
+#include <stddef.h>
 #include <time.h>
 
 Settings cfg;
@@ -8,9 +9,27 @@ Settings cfg;
 // Layout: [magic u32][version u16][Settings][checksum u32]. A different magic (e.g. the
 // stock firmware's data, which is still in this sector) simply means "use defaults".
 static const uint32_t MAGIC = 0x48553631;  // "HU61"
-static const uint16_t VERSION = 1;
+static const uint16_t VERSION = 2;  // 1 = v1.0.0 (no page settings)
 static const int EEPROM_SIZE = 512;
 static_assert(sizeof(Settings) + 10 <= EEPROM_SIZE, "Settings too large");
+// The fields of settings version 1 (firmware v1.0.0). Version 2 starts with the same
+// fields in the same order, so a version-1 block is copied over and the rest zeroed.
+// Never change this struct: it describes what is already stored on clocks out there.
+struct SettingsV1 {
+  char city[48];
+  char place[40];
+  float lat;
+  float lon;
+  bool hasLocation;
+  char tz[48];
+  char activeTz[48];
+  bool fahrenheit;
+  bool clock12h;
+  uint16_t refreshMin;
+  char password[24];
+};
+static_assert(offsetof(Settings, password) == offsetof(SettingsV1, password), "v1 prefix changed");
+static_assert(sizeof(SettingsV1) + 10 <= EEPROM_SIZE, "");
 
 static uint32_t checksum(const uint8_t *p, size_t n) {
   uint32_t h = 2166136261u;  // FNV-1a
@@ -33,8 +52,20 @@ void loadSettings() {
   EEPROM.get(4, version);
   EEPROM.get(6, cfg);
   EEPROM.get(6 + sizeof(Settings), sum);
-  if (magic != MAGIC || version != VERSION ||
-      sum != checksum(reinterpret_cast<const uint8_t *>(&cfg), sizeof(cfg))) {
+  if (magic == MAGIC && version == 1) {
+    SettingsV1 v1;
+    EEPROM.get(6, v1);
+    EEPROM.get(6 + sizeof(SettingsV1), sum);
+    if (sum != checksum(reinterpret_cast<const uint8_t *>(&v1), sizeof(v1))) {
+      setDefaults();
+      return;
+    }
+    memset(&cfg, 0, sizeof(cfg));
+    memcpy(&cfg, &v1, offsetof(SettingsV1, password) + sizeof(v1.password));
+    Serial.println("settings: migrated from version 1");
+    saveSettings();
+  } else if (magic != MAGIC || version != VERSION ||
+             sum != checksum(reinterpret_cast<const uint8_t *>(&cfg), sizeof(cfg))) {
     setDefaults();
     return;
   }

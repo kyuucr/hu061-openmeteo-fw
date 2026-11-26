@@ -20,3 +20,5 @@ class String {
   String substring(unsigned a) const { return a < s.size() ? s.substr(a) : ""; }
   const char *c_str() const { return s.c_str(); }
 };
+struct HostSerial { void println(const char *s) { std::puts(s); } };
+inline HostSerial Serial;

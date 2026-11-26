@@ -1,23 +1,29 @@
-// Screens. Layout follows the stock HU-061 firmware (itself the ThingPulse
-// WeatherStationDemo): 3 frames sliding every 5 s + a bottom bar.
+// Display setup, full-screen messages and the bottom bar shared by all pages.
+// The pages themselves are in page_*.cpp; see pages.h.
 #include <ESP8266WiFi.h>
 #include <time.h>
 
 #include "app.h"
 #include "config.h"
 #include "fonts.h"
+#include "pages.h"
 
 SSD1306Wire display(0x3c, 0 /*SDA=GPIO0*/, 2 /*SCL=GPIO2*/);
 OLEDDisplayUi ui(&display);
 
-static const char *WDAY[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+const uint8_t *const FONT_10 = ArialMT_Plain_10;
+const uint8_t *const FONT_16 = ArialMT_Plain_16;
+const uint8_t *const FONT_24 = ArialMT_Plain_24;
+const uint8_t *const ICONS_21 = Meteocons_Plain_21;
+const uint8_t *const ICONS_36 = Meteocons_Plain_36;
+
 static unsigned long infoUntil = 0;
 
-static String unitSuffix() { return cfg.fahrenheit ? "°F" : "°C"; }
+String unitSuffix() { return cfg.fahrenheit ? "°F" : "°C"; }
 
 void drawMessage(const String &l1, const String &l2, const String &l3, const String &l4) {
   display.clear();
-  display.setFont(ArialMT_Plain_10);
+  display.setFont(FONT_10);
   display.setTextAlignment(TEXT_ALIGN_LEFT);
   display.drawString(0, 0, l1);
   display.drawString(0, 13, l2);
@@ -29,7 +35,7 @@ void drawMessage(const String &l1, const String &l2, const String &l3, const Str
 void drawProgress(int percent, const String &label) {
   display.clear();
   display.setTextAlignment(TEXT_ALIGN_CENTER);
-  display.setFont(ArialMT_Plain_10);
+  display.setFont(FONT_10);
   display.drawString(64, 10, label);
   display.drawProgressBar(2, 28, 124, 10, percent);
   display.display();
@@ -44,77 +50,13 @@ void drawInfoScreen() {
               status + "  v" FW_VERSION);
 }
 
-// Frame 1: date + time
-static void drawDateTime(OLEDDisplay *d, OLEDDisplayUiState *, int16_t x, int16_t y) {
-  time_t now = time(nullptr);
-  struct tm *t = localtime(&now);
-  char buf[40];
-  d->setTextAlignment(TEXT_ALIGN_CENTER);
-  d->setFont(ArialMT_Plain_16);
-  if (!timeSynced) {
-    d->drawString(64 + x, 5 + y, "Syncing time...");
-    return;
-  }
-  snprintf(buf, sizeof(buf), "%04d-%02d-%02d  %s", t->tm_year + 1900, t->tm_mon + 1, t->tm_mday, WDAY[t->tm_wday]);
-  d->drawString(64 + x, 5 + y, buf);
-  d->setFont(ArialMT_Plain_24);
-  if (cfg.clock12h) {
-    int h = t->tm_hour % 12;
-    snprintf(buf, sizeof(buf), "%d:%02d %s", h ? h : 12, t->tm_min, t->tm_hour < 12 ? "AM" : "PM");
-  } else {
-    snprintf(buf, sizeof(buf), "%02d:%02d:%02d", t->tm_hour, t->tm_min, t->tm_sec);
-  }
-  d->drawString(64 + x, 22 + y, buf);
-}
-
-// Frame 2: current weather
-static void drawCurrentWeather(OLEDDisplay *d, OLEDDisplayUiState *, int16_t x, int16_t y) {
-  if (!weather.valid) {
-    d->setFont(ArialMT_Plain_10);
-    d->setTextAlignment(TEXT_ALIGN_CENTER);
-    d->drawString(64 + x, 10 + y, cfg.hasLocation ? "Waiting for weather..." : "No location set.");
-    d->drawString(64 + x, 24 + y, cfg.hasLocation ? "" : "Long-press the button");
-    d->drawString(64 + x, 36 + y, cfg.hasLocation ? "" : "for the settings page");
-    return;
-  }
-  d->setFont(Meteocons_Plain_36);
-  d->setTextAlignment(TEXT_ALIGN_CENTER);
-  d->drawString(32 + x, y, wmoIcon(weather.code, weather.isDay));
-
-  d->setTextAlignment(TEXT_ALIGN_LEFT);
-  d->setFont(ArialMT_Plain_24);
-  d->drawString(60 + x, 3 + y, String(weather.temp) + unitSuffix());
-  d->setFont(ArialMT_Plain_10);
-  d->drawString(62 + x, 26 + y, String(weather.feels) + unitSuffix() + " | " + String(weather.humidity) + "%");
-
-  d->setTextAlignment(TEXT_ALIGN_CENTER);
-  String wind = String(weather.wind) + (cfg.fahrenheit ? "mph" : "km/h");
-  d->drawString(64 + x, 38 + y, String(wmoText(weather.code)) + " | " + wind);
-}
-
-// One column of frame 3
-static void drawDay(OLEDDisplay *d, int x, int y, const DayForecast &day) {
-  d->setTextAlignment(TEXT_ALIGN_CENTER);
-  d->setFont(ArialMT_Plain_10);
-  d->drawString(x + 20, y, day.date);
-  d->setFont(Meteocons_Plain_21);
-  d->drawString(x + 20, y + 12, wmoIcon(day.code, true));
-  d->setFont(ArialMT_Plain_10);
-  d->drawString(x + 20, y + 34, String(day.tMin) + "|" + String(day.tMax));
-}
-
-// Frame 3: 3-day forecast
-static void drawForecast(OLEDDisplay *d, OLEDDisplayUiState *, int16_t x, int16_t y) {
-  if (!weather.valid) return;
-  for (int i = 0; i < 3; i++) drawDay(d, x + 44 * i, y, weather.days[i]);
-}
-
-// Bottom bar on every frame
-static void drawOverlay(OLEDDisplay *d, OLEDDisplayUiState *state) {
+// Bottom bar on every page: outdoor temperature on the clock page, the time elsewhere;
+// the place name on the right ("!" in front when the last weather update failed).
+static void drawOverlay(OLEDDisplay *d, OLEDDisplayUiState *) {
   d->setColor(WHITE);
-  d->setFont(ArialMT_Plain_10);
+  d->setFont(FONT_10);
   d->setTextAlignment(TEXT_ALIGN_LEFT);
-  if (state->currentFrame == 0) {
+  if (strcmp(currentPageId(), "clock") == 0) {
     if (weather.valid) d->drawString(6, 54, String(weather.temp) + unitSuffix());
   } else if (timeSynced) {
     time_t now = time(nullptr);
@@ -136,9 +78,9 @@ static void drawOverlay(OLEDDisplay *d, OLEDDisplayUiState *state) {
   d->drawHorizontalLine(0, 52, 128);
 }
 
-static FrameCallback frames[] = {drawDateTime, drawCurrentWeather, drawForecast};
 static OverlayCallback overlays[] = {drawOverlay};
 
+// The frame list itself is built by pagesBegin() / pagesRebuild() (registry.cpp).
 void setupUi() {
   ui.setTargetFPS(30);
   ui.setActiveSymbol(activeSymbol);
@@ -146,7 +88,6 @@ void setupUi() {
   ui.setIndicatorPosition(BOTTOM);
   ui.setIndicatorDirection(LEFT_RIGHT);
   ui.setFrameAnimation(SLIDE_LEFT);
-  ui.setFrames(frames, 3);
   ui.setTimePerFrame(5000);
   ui.setOverlays(overlays, 1);
   ui.init();

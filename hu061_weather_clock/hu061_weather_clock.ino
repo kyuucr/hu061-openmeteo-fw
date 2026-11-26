@@ -16,15 +16,12 @@
 
 #include "app.h"
 #include "config.h"
+#include "pages.h"
 
 static const int BUTTON_PIN = 3;           // RX pin; Serial is TX-only
 static const char *SETUP_AP = "HU061-Setup";
 static const char *HOSTNAME = "weatherclock";
 
-Weather weather;
-bool updateRequested = true;               // fetch as soon as we're online
-String lastError;
-unsigned long lastAttempt = 0;
 bool timeSynced = false;
 
 // ---------------------------------------------------------------- time zone
@@ -46,32 +43,6 @@ void applyLocationTimezone() {
     strlcpy(cfg.activeTz, tz.c_str(), sizeof(cfg.activeTz));
     saveSettings();
   }
-}
-
-// ---------------------------------------------------------------- weather
-static void updateWeather(bool showProgress) {
-  lastAttempt = millis();
-  if (!cfg.hasLocation) {
-    lastError = "";  // not an error: the screens ask the user to set a location
-    return;
-  }
-  if (showProgress) drawProgress(50, "Updating weather...");
-  String err;
-  bool ok = false;
-  for (int attempt = 0; attempt < 3 && !ok; attempt++) {
-    ok = fetchWeather(cfg.lat, cfg.lon, cfg.fahrenheit, weather, err);
-    if (!ok) {
-      Serial.printf("weather update failed (%s), try %d\n", err.c_str(), attempt + 1);
-      delay(500);
-    }
-  }
-  lastError = ok ? "" : err;
-  if (ok) {
-    Serial.printf("weather: %d, code %d, %s (offset %ld)\n", weather.temp, weather.code,
-                  weather.timezone.c_str(), weather.utcOffset);
-    applyLocationTimezone();
-  }
-  if (showProgress) drawProgress(100, ok ? "Done" : "Update failed");
 }
 
 // ---------------------------------------------------------------- Wi-Fi
@@ -113,7 +84,7 @@ static void handleButton() {
     down = false;
     if (!longDone && millis() - since > 30) {  // short press (debounced)
       if (infoScreenActive()) showInfoScreen(0);
-      else updateRequested = true;
+      else requestRefresh();
     }
   }
 }
@@ -155,8 +126,7 @@ void setup() {
   }
 
   setupUi();
-  updateWeather(true);
-  updateRequested = false;
+  pagesBegin();  // builds the page list and does the first weather update
 }
 
 void loop() {
@@ -165,14 +135,7 @@ void loop() {
   handleButton();
   if (!timeSynced && time(nullptr) >= 1700000000) timeSynced = true;
 
-  // Normal interval, but retry after 5 min if the last update failed.
-  unsigned long interval = lastError.length() ? 5 * 60000UL : cfg.refreshMin * 60000UL;
-  if (millis() - lastAttempt > interval) updateRequested = true;
-  // Only fetch while a frame is standing still so the slide animation doesn't stutter.
-  if (updateRequested && ui.getUiState()->frameState == FIXED) {
-    updateRequested = false;
-    updateWeather(false);
-  }
+  pagesLoop();  // runs due providers (weather, ...) while no slide animation is running
 
   if (infoScreenActive()) {
     drawInfoScreen();

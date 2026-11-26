@@ -1,6 +1,7 @@
 #include <cassert>
 #include <ctime>
 #include "../../hu061_weather_clock/config.h"
+#include <EEPROM.h>
 static int fails = 0;
 static void expectOffset(const char *in, long secondsEast) {
   String p = offsetToPosix(in);
@@ -19,7 +20,55 @@ static void expectOffset(const char *in, long secondsEast) {
   printf("%s %-8s -> %-16s local-UTC = %+ld s\n", ok ? "ok  " : "FAIL", in, p.c_str(), diff);
   if (!ok) fails++;
 }
+// Settings migration: a block written by firmware v1.0.0 (settings version 1) must load
+// with every field kept and the new page list empty.
+struct V1 {  // frozen copy of the v1.0.0 layout
+  char city[48]; char place[40]; float lat; float lon; bool hasLocation;
+  char tz[48]; char activeTz[48]; bool fahrenheit; bool clock12h; uint16_t refreshMin;
+  char password[24];
+};
+static uint32_t fnv(const void *p, size_t n) {
+  const uint8_t *b = (const uint8_t *)p; uint32_t h = 2166136261u;
+  while (n--) h = (h ^ *b++) * 16777619u;
+  return h;
+}
+static void testMigration() {
+  V1 v{};
+  strcpy(v.city, "Paris, FR"); strcpy(v.place, "Paris"); v.lat = 48.85f; v.lon = 2.35f;
+  v.hasLocation = true; strcpy(v.tz, "auto"); strcpy(v.activeTz, "<+0100>-1:00");
+  v.fahrenheit = true; v.clock12h = true; v.refreshMin = 45; strcpy(v.password, "pw");
+  memset(EEPROM.m, 0xAB, sizeof(EEPROM.m));  // old flash contents after the block
+  uint32_t magic = 0x48553631; uint16_t ver = 1; uint32_t sum = fnv(&v, sizeof v);
+  EEPROM.put(0, magic); EEPROM.put(4, ver); EEPROM.put(6, v); EEPROM.put(6 + sizeof v, sum);
+
+  loadSettings();
+  bool ok = !strcmp(cfg.city, "Paris, FR") && !strcmp(cfg.place, "Paris") && cfg.lat == 48.85f &&
+            cfg.lon == 2.35f && cfg.hasLocation && !strcmp(cfg.tz, "auto") &&
+            !strcmp(cfg.activeTz, "<+0100>-1:00") && cfg.fahrenheit && cfg.clock12h &&
+            cfg.refreshMin == 45 && !strcmp(cfg.password, "pw") && cfg.pages[0].id == 0;
+  uint8_t zero[sizeof cfg.reserved] = {};
+  ok = ok && !memcmp(cfg.reserved, zero, sizeof zero);
+  uint16_t stored; EEPROM.get(4, stored);
+  ok = ok && stored == 2;  // migrated block written back as version 2
+  printf("%s settings v1 -> v2 migration\n", ok ? "ok  " : "FAIL");
+  if (!ok) fails++;
+
+  // A v2 block saved with page settings reads back unchanged.
+  cfg.pages[0] = {0x1234, 1, 0}; saveSettings();
+  memset(&cfg, 0, sizeof cfg); loadSettings();
+  ok = cfg.pages[0].id == 0x1234 && cfg.pages[0].on == 1 && !strcmp(cfg.city, "Paris, FR");
+  printf("%s settings v2 round trip\n", ok ? "ok  " : "FAIL");
+  if (!ok) fails++;
+
+  // Unknown data (e.g. the stock firmware's) -> defaults.
+  memset(EEPROM.m, 0xFF, sizeof(EEPROM.m)); loadSettings();
+  ok = !cfg.hasLocation && !strcmp(cfg.tz, "auto") && cfg.refreshMin == 30;
+  printf("%s unknown EEPROM -> defaults\n", ok ? "ok  " : "FAIL");
+  if (!ok) fails++;
+}
+
 int main() {
+  testMigration();
   expectOffset("+7", 7 * 3600);
   expectOffset("7", 7 * 3600);
   expectOffset("-5", -5 * 3600);

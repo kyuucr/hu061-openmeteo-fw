@@ -6,6 +6,7 @@
 #include "app.h"
 #include "config.h"
 #include "gz_peek.h"
+#include "pages.h"
 
 static ESP8266WebServer server(80);
 static String flashMsg;  // one-shot message shown at the top of the page
@@ -333,7 +334,7 @@ static void handleSave() {
 
   saveSettings();
   applyLocationTimezone();
-  updateRequested = true;  // fetch with the new location / units right away
+  requestRefresh();  // fetch with the new location / units right away
   redirectHome(msg + "Saved.", err);
 }
 
@@ -342,7 +343,7 @@ void setupWeb() {
   server.on("/save", HTTP_POST, handleSave);
   server.on("/refresh", HTTP_POST, [] {
     if (!authorised()) return;
-    updateRequested = true;
+    requestRefresh();
     redirectHome("Updating the weather...");
   });
   server.on("/restart", HTTP_POST, [] {
