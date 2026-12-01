@@ -471,6 +471,10 @@ g++ -std=c++17 -Ihu061_weather_clock -o test/host/test_gz_peek test/host/test_gz
 
 ## Known limits
 
+* Open-Meteo sometimes answers **503 "overloaded"**, in bursts. The clock keeps showing the
+  last weather and tries again after about 10 s, 30 s and 2 minutes, then every 5 minutes
+  (each wait varied a little at random). A "!" before the place name means two or more tries
+  in a row failed; the settings page shows the error.
 * HTTPS certificates aren't checked (as in the stock firmware); the weather isn't secret.
   `WITH_HTTPS=0` drops HTTPS altogether to save flash.
 * With time zone **auto**, a daylight-saving change shows up at the next weather update
